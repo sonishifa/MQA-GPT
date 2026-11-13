@@ -1,0 +1,67 @@
+group,run,layer,cosine_similarity,js_divergence
+MHA,mha,0,0.6804,0.1317
+MHA,mha,1,0.6216,0.1826
+MHA,mha,2,0.6005,0.2133
+MHA,mha,3,0.5385,0.2437
+MHA,mha,4,0.5650,0.2310
+MHA,mha,5,0.4674,0.2504
+MHA,mha_s42,0,0.7116,0.1044
+MHA,mha_s42,1,0.5827,0.1986
+MHA,mha_s42,2,0.6542,0.1732
+MHA,mha_s42,3,0.6197,0.1973
+MHA,mha_s42,4,0.5396,0.2548
+MHA,mha_s42,5,0.4477,0.2525
+MHA,mha_s7,0,0.6888,0.1102
+MHA,mha_s7,1,0.6622,0.1543
+MHA,mha_s7,2,0.6682,0.1794
+MHA,mha_s7,3,0.5646,0.2305
+MHA,mha_s7,4,0.5210,0.2384
+MHA,mha_s7,5,0.5023,0.2268
+MQA,mqa,0,0.6299,0.1610
+MQA,mqa,1,0.7111,0.1426
+MQA,mqa,2,0.6730,0.1749
+MQA,mqa,3,0.6062,0.1959
+MQA,mqa,4,0.5881,0.1983
+MQA,mqa,5,0.6586,0.1369
+MQA,mqa_s42,0,0.6158,0.1585
+MQA,mqa_s42,1,0.6747,0.1562
+MQA,mqa_s42,2,0.8294,0.0690
+MQA,mqa_s42,3,0.7962,0.0991
+MQA,mqa_s42,4,0.6200,0.1972
+MQA,mqa_s42,5,0.5551,0.2083
+MQA,mqa_s7,0,0.6558,0.1515
+MQA,mqa_s7,1,0.7529,0.1276
+MQA,mqa_s7,2,0.7161,0.1525
+MQA,mqa_s7,3,0.6077,0.1945
+MQA,mqa_s7,4,0.5924,0.1859
+MQA,mqa_s7,5,0.5316,0.2363
+MQA param-matched,mqa_pm,0,0.5836,0.1802
+MQA param-matched,mqa_pm,1,0.8418,0.0605
+MQA param-matched,mqa_pm,2,0.7801,0.0950
+MQA param-matched,mqa_pm,3,0.6795,0.1580
+MQA param-matched,mqa_pm,4,0.6200,0.1884
+MQA param-matched,mqa_pm,5,0.5763,0.2087
+MQA param-matched,mqa_pm_s42,0,0.6663,0.1371
+MQA param-matched,mqa_pm_s42,1,0.7322,0.1368
+MQA param-matched,mqa_pm_s42,2,0.7033,0.1485
+MQA param-matched,mqa_pm_s42,3,0.5599,0.2273
+MQA param-matched,mqa_pm_s42,4,0.5491,0.2204
+MQA param-matched,mqa_pm_s42,5,0.6428,0.1536
+MQA param-matched,mqa_pm_s7,0,0.5893,0.1795
+MQA param-matched,mqa_pm_s7,1,0.8669,0.0537
+MQA param-matched,mqa_pm_s7,2,0.7626,0.1083
+MQA param-matched,mqa_pm_s7,3,0.5182,0.2698
+MQA param-matched,mqa_pm_s7,4,0.6418,0.1694
+MQA param-matched,mqa_pm_s7,5,0.5988,0.1900
+random init,init_mha,0,0.9929,0.0024
+random init,init_mha,1,0.9938,0.0023
+random init,init_mha,2,0.9945,0.0021
+random init,init_mha,3,0.9946,0.0021
+random init,init_mha,4,0.9950,0.0020
+random init,init_mha,5,0.9953,0.0019
+random init,init_mqa,0,0.9931,0.0024
+random init,init_mqa,1,0.9939,0.0023
+random init,init_mqa,2,0.9943,0.0021
+random init,init_mqa,3,0.9948,0.0020
+random init,init_mqa,4,0.9954,0.0018
+random init,init_mqa,5,0.9957,0.0017

@@ -1,0 +1,181 @@
+Device mps. A K/V expansion would be ~16 MB per layer (B=8, T=1024); copy shapes like [8, 8, ~1024, 32].
+
+===== MHA decode, impl = sdpa, B=8, T=1024, 5 steps =====
+Extra driver memory: +0.0 MB after one step
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg    # of Calls  
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                  aten::scaled_dot_product_attention         0.27%      66.226us        68.52%      16.789ms     559.619us            30  
+    aten::_scaled_dot_product_attention_math_for_mps        67.86%      16.628ms        68.25%      16.722ms     557.412us            30  
+                                        aten::linear        16.31%       3.996ms        17.12%       4.194ms      27.058us           155  
+                                    aten::layer_norm         0.22%      53.006us         3.93%     961.798us      14.797us            65  
+                                         aten::alias         3.86%     946.833us         3.86%     946.833us       7.173us           132  
+                             aten::native_layer_norm         3.19%     781.302us         3.71%     908.792us      13.981us            65  
+                                        aten::arange         2.98%     729.858us         3.58%     877.278us      87.728us            10  
+                                         aten::empty         0.91%     222.485us         0.91%     222.485us       0.523us           425  
+                                         aten::copy_         0.65%     158.938us         0.73%     179.014us       2.984us            60  
+                                           aten::add         0.63%     155.177us         0.63%     155.177us       2.387us            65  
+                                          aten::view         0.50%     122.853us         0.50%     122.853us       0.193us           635  
+                                     aten::transpose         0.38%      92.047us         0.50%     122.210us       1.018us           120  
+                                         aten::slice         0.37%      90.167us         0.48%     118.239us       0.683us           173  
+                                       aten::flatten         0.34%      83.408us         0.48%     116.848us       0.377us           310  
+                                         aten::split         0.14%      34.349us         0.39%      95.911us       3.197us            30  
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 24.503ms
+
+Copy-like operations (with input shapes):
+  aten::copy_                  x60   shapes [[8, 8, 1, 32], [8, 8, 1, 32], []]
+  aten::expand                 x30   shapes [[8, 8, 1, 32], [], []]
+  aten::expand                 x12   shapes [[8, 8, 1020, 32], [], []]
+  aten::expand                 x12   shapes [[8, 8, 1021, 32], [], []]
+  aten::expand                 x12   shapes [[8, 8, 1022, 32], [], []]
+  aten::expand                 x12   shapes [[8, 8, 1023, 32], [], []]
+  aten::expand                 x12   shapes [[8, 8, 1024, 32], [], []]
+
+===== MQA decode, impl = sdpa, B=8, T=1024, 5 steps =====
+Extra driver memory: +0.0 MB after one step
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg    # of Calls  
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                  aten::scaled_dot_product_attention         0.15%      35.762us        78.84%      18.456ms     615.194us            30  
+    aten::_scaled_dot_product_attention_math_for_mps        75.79%      17.742ms        78.69%      18.420ms     614.001us            30  
+                                        aten::linear        15.06%       3.524ms        15.86%       3.713ms      23.952us           155  
+                             aten::repeat_interleave         1.25%     291.673us         2.50%     584.098us       9.735us            60  
+                                    aten::layer_norm         0.17%      39.665us         1.71%     401.032us       6.170us            65  
+                             aten::native_layer_norm         0.96%     224.151us         1.54%     361.367us       5.559us            65  
+                                         aten::copy_         1.10%     258.463us         1.26%     294.681us       2.456us           120  
+                                         aten::empty         0.91%     212.175us         0.91%     212.175us       0.437us           485  
+                                         aten::clone         0.11%      26.167us         0.85%     198.921us       3.315us            60  
+                                       aten::flatten         0.42%      98.202us         0.60%     140.273us       0.379us           370  
+                                           aten::add         0.58%     135.987us         0.58%     135.987us       2.092us            65  
+                                     aten::transpose         0.42%      98.823us         0.56%     130.088us       1.084us           120  
+                                          aten::view         0.52%     121.172us         0.52%     121.172us       0.174us           695  
+                                         aten::slice         0.40%      92.718us         0.50%     117.928us       0.682us           173  
+                                    aten::empty_like         0.26%      59.871us         0.48%     112.363us       0.899us           125  
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 23.409ms
+
+Copy-like operations (with input shapes):
+  aten::copy_                  x60   shapes [[8, 1, 1, 32], [8, 1, 1, 32], []]
+  aten::expand                 x30   shapes [[8, 8, 1, 32], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1020, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1020, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1020, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1020, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1020, 32], [8, 1, 8, 1020, 32], []]
+  aten::expand                 x12   shapes [[8, 1, 1021, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1021, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1021, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1021, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1021, 32], [8, 1, 8, 1021, 32], []]
+  aten::expand                 x12   shapes [[8, 1, 1022, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1022, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1022, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1022, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1022, 32], [8, 1, 8, 1022, 32], []]
+  aten::expand                 x12   shapes [[8, 1, 1023, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1023, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1023, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1023, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1023, 32], [8, 1, 8, 1023, 32], []]
+  aten::expand                 x12   shapes [[8, 1, 1024, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1024, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1024, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1024, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1024, 32], [8, 1, 8, 1024, 32], []]
+
+===== MQA decode, impl = custom, B=8, T=1024, 5 steps =====
+Extra driver memory: +0.0 MB after one step
+---------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                       Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg    # of Calls  
+---------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+               aten::matmul         0.93%     137.078us        63.40%       9.381ms     156.342us            60  
+                  aten::bmm        61.19%       9.054ms        61.19%       9.054ms     150.908us            60  
+               aten::linear        25.16%       3.722ms        26.71%       3.951ms      25.493us           155  
+           aten::layer_norm         0.28%      41.952us         2.87%     424.376us       6.529us            65  
+    aten::native_layer_norm         1.59%     235.899us         2.58%     382.424us       5.883us            65  
+                  aten::mul         0.96%     142.023us         1.34%     197.899us       6.597us            30  
+                aten::empty         1.29%     190.624us         1.29%     190.624us       0.522us           365  
+                 aten::view         1.08%     160.124us         1.08%     160.124us       0.210us           761  
+                aten::copy_         0.97%     142.891us         1.07%     158.392us       1.760us            90  
+              aten::reshape         0.48%      71.467us         0.94%     139.165us       0.752us           185  
+              aten::flatten         0.66%      98.326us         0.92%     136.195us       0.439us           310  
+                  aten::add         0.83%     123.501us         0.83%     123.501us       1.900us            65  
+            aten::transpose         0.61%      89.756us         0.80%     118.564us       0.790us           150  
+                aten::slice         0.58%      86.323us         0.77%     114.398us       0.661us           173  
+               aten::expand         0.44%      65.604us         0.57%      84.853us       0.707us           120  
+---------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 14.796ms
+
+Copy-like operations (with input shapes):
+  aten::copy_                  x60   shapes [[8, 1, 1, 32], [8, 1, 1, 32], []]
+  aten::expand                 x30   shapes [[8, 1, 8, 32], [], []]
+  aten::expand                 x6    shapes [[8, 1, 32, 1020], [], []]
+  aten::_to_copy               x30   shapes [[], [], [], [], [], [], []]
+  aten::copy_                  x30   shapes [[], [], []]
+  aten::expand                 x6    shapes [[8, 1, 8, 1020], [], []]
+  aten::expand                 x6    shapes [[8, 1, 1020, 32], [], []]
+  aten::expand                 x6    shapes [[8, 1, 32, 1021], [], []]
+  aten::expand                 x6    shapes [[8, 1, 8, 1021], [], []]
+  aten::expand                 x6    shapes [[8, 1, 1021, 32], [], []]
+  aten::expand                 x6    shapes [[8, 1, 32, 1022], [], []]
+  aten::expand                 x6    shapes [[8, 1, 8, 1022], [], []]
+  aten::expand                 x6    shapes [[8, 1, 1022, 32], [], []]
+  aten::expand                 x6    shapes [[8, 1, 32, 1023], [], []]
+  aten::expand                 x6    shapes [[8, 1, 8, 1023], [], []]
+  aten::expand                 x6    shapes [[8, 1, 1023, 32], [], []]
+  aten::expand                 x6    shapes [[8, 1, 32, 1024], [], []]
+  aten::expand                 x6    shapes [[8, 1, 8, 1024], [], []]
+  aten::expand                 x6    shapes [[8, 1, 1024, 32], [], []]
+
+===== MQA decode, impl = repeat_sdpa, B=8, T=1024, 5 steps =====
+Extra driver memory: +0.0 MB after one step
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg    # of Calls  
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                  aten::scaled_dot_product_attention         0.18%      33.393us        71.49%      13.273ms     442.419us            30  
+    aten::_scaled_dot_product_attention_math_for_mps        70.78%      13.141ms        71.31%      13.239ms     441.306us            30  
+                                        aten::linear        18.90%       3.509ms        19.94%       3.702ms      23.887us           155  
+                             aten::repeat_interleave         0.39%      72.715us         2.12%     393.194us       6.553us            60  
+                                    aten::layer_norm         0.20%      37.788us         1.95%     362.467us       5.576us            65  
+                             aten::native_layer_norm         1.12%     208.206us         1.75%     324.679us       4.995us            65  
+                                         aten::copy_         1.23%     228.892us         1.42%     263.613us       2.197us           120  
+                                         aten::empty         1.19%     221.613us         1.19%     221.613us       0.457us           485  
+                                           aten::add         1.07%     199.541us         1.07%     199.541us       3.070us            65  
+                                         aten::clone         0.15%      28.327us         0.94%     174.304us       2.905us            60  
+                                       aten::flatten         0.61%     114.055us         0.89%     165.055us       0.446us           370  
+                                          aten::view         0.67%     124.103us         0.67%     124.103us       0.179us           695  
+                                         aten::slice         0.48%      88.264us         0.63%     116.887us       0.676us           173  
+                                     aten::transpose         0.46%      84.683us         0.58%     107.266us       0.894us           120  
+                                         aten::split         0.16%      29.874us         0.50%      93.286us       3.110us            30  
+----------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 18.566ms
+
+Copy-like operations (with input shapes):
+  aten::copy_                  x60   shapes [[8, 1, 1, 32], [8, 1, 1, 32], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1020, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1020, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1020, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1020, 32], [8, 1, 8, 1020, 32], []]
+  aten::expand                 x30   shapes [[8, 8, 1, 32], [], []]
+  aten::expand                 x12   shapes [[8, 8, 1020, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1021, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1021, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1021, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1021, 32], [8, 1, 8, 1021, 32], []]
+  aten::expand                 x12   shapes [[8, 8, 1021, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1022, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1022, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1022, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1022, 32], [8, 1, 8, 1022, 32], []]
+  aten::expand                 x12   shapes [[8, 8, 1022, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1023, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1023, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1023, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1023, 32], [8, 1, 8, 1023, 32], []]
+  aten::expand                 x12   shapes [[8, 8, 1023, 32], [], []]
+  aten::repeat_interleave      x12   shapes [[8, 1, 1024, 32], [], [], []]
+  aten::expand                 x12   shapes [[8, 1, 1, 1024, 32], [], []]
+  aten::clone                  x12   shapes [[8, 1, 8, 1024, 32], []]
+  aten::copy_                  x12   shapes [[8, 1, 8, 1024, 32], [8, 1, 8, 1024, 32], []]
+  aten::expand                 x12   shapes [[8, 8, 1024, 32], [], []]

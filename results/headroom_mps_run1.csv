@@ -1,0 +1,3 @@
+model,context,largest_batch,kv_cache_MB_at_largest_batch,pytorch_memory_limit_MB,mps_memory_fraction
+MHA,2048,168,4032,6062,0.5
+MQA,2048,1344,4032,6062,0.5

@@ -4,3 +4,7 @@ data/*
 !data/tokenizer.json
 .DS_Store
 checkpoints/
+
+# archives (large, contain local data)
+*.zip
+results/sanity_baseline_*.json

@@ -1,0 +1,26 @@
+{
+  "time": "2026-11-13T18:09:04",
+  "torch": "2.15.0",
+  "python": "3.14.3",
+  "os": "macOS-26.5.1-arm64-arm-64bit-Mach-O",
+  "macos": "26.5.1",
+  "machine": "arm64",
+  "device": "mps",
+  "cpu_threads": 4,
+  "settings": {
+    "device": "mps",
+    "tag": "run1",
+    "warmup": 3,
+    "reps": 10,
+    "n_new": 64,
+    "sanity_ref": null,
+    "strict": false,
+    "headroom": true,
+    "mem_fraction": 0.5,
+    "profile": false,
+    "skip_random_prefill": false
+  },
+  "mps_recommended_max_memory_MB": 12124,
+  "headroom_mem_fraction": 0.5,
+  "headroom_byte_limit_MB": 6062
+}
