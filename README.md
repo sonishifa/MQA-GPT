@@ -36,6 +36,19 @@ During generation, a Transformer stores the **keys (K)** and **values (V)** of a
 
 In this project only the K/V projection changes. MHA projects 256 → 512 (8 K + 8 V heads of size 32), MQA projects 256 → 64 (1 K + 1 V head). That is 131,584 vs 16,448 parameters per layer. Everything else is identical.
 
+### Where it is in the code
+
+Everything MQA-specific is in [model.py](model.py):
+
+| What | Where |
+|---|---|
+| The one switch between MHA and MQA: `n_kv_head` (8 = MHA, 1 = MQA) | [model.py:14](model.py#L14) |
+| K/V projection: 8 K/V heads for MHA, 1 for MQA | [model.py:81](model.py#L81), split into heads in `project_qkv` ([model.py:85-92](model.py#L85-L92)) |
+| Training / prompt: all 8 query heads share the K/V head (`enable_gqa=True`) | [model.py:108-110](model.py#L108-L110) |
+| KV cache: preallocated, shape `(B, n_kv_head, max_len, 32)`, so 8× smaller for MQA | `KVCache`, [model.py:30-55](model.py#L30-L55) |
+| Generating one token: the 8 query heads are grouped per K/V head, so MQA reads its single cached K/V head once | `decode_attention`, [model.py:114-132](model.py#L114-L132) |
+| Generation with the cache: prefill (prompt), then decode (one token per step) | `new_cache` and `forward_cached`, [model.py:202-224](model.py#L202-L224), used in [generate.py:40-48](generate.py#L40-L48) |
+
 ---
 
 ## Setup
@@ -76,7 +89,7 @@ In this project only the K/V projection changes. MHA projects 256 → 512 (8 K +
 | Data order | Identical for every run |
 | Validation | Same first 20 batches (16 × 256 tokens) of the validation split at every evaluation |
 
-Nine runs in total: MHA, MQA and parameter-matched MQA, each with three seeds.
+Nine runs in total: MHA, MQA and parameter-matched MQA, each with three seeds. Two extra runs (MHA and MQA, seed 1337) trained for 3,800 steps (~249M tokens, ~2 epochs) to check whether the gap closes with more training.
 
 ---
 
@@ -84,15 +97,13 @@ Nine runs in total: MHA, MQA and parameter-matched MQA, each with three seeds.
 
 ### 1. Quality
 
-Final validation loss, evaluated on the final checkpoints with `eval_ckpt.py`:
+Final validation loss (last evaluation in each training log, `results/<run>_log.csv`):
 
 | Model | Seed 1337 | Seed 42 | Seed 7 | Mean ± std | Perplexity |
 |---|---|---|---|---|---|
-| MHA | 4.4368 | 4.4447 | 4.4289 | **4.437 ± 0.008** | 84.5 |
-| MQA | 4.4971 | 4.4932 | 4.4908 | 4.494 ± 0.003 | 89.5 |
-| MQA param-matched | 4.4864 | 4.4663 | 4.4908 | 4.481 ± 0.013 | 88.3 |
-
-![Final validation loss](results/plots/c_final_loss.png)
+| MHA | 4.4373 | 4.4450 | 4.4284 | **4.437 ± 0.008** | 84.5 |
+| MQA | 4.4976 | 4.4941 | 4.4912 | 4.494 ± 0.003 | 89.5 |
+| MQA param-matched | 4.4875 | 4.4669 | 4.4914 | 4.482 ± 0.013 | 88.4 |
 
 Gaps within the same seed:
 
@@ -110,36 +121,41 @@ Gaps within the same seed:
 
 **When the gap appears.** MHA and MQA were almost identical for the first ~300 steps. The gap grew between steps 400 and 1000 and settled around 0.05–0.06.
 
-![MQA minus MHA gap](results/plots/b_gap.png)
-
 MQA also had about 30% higher gradient norms during training (mean 0.85 vs 0.64), likely because the single shared K/V projection receives gradient from all 8 heads. Training was stable for every run.
 
-### 2. Mechanism checks (`inspect_mqa.py`)
+**Longer training (~2 epochs, one seed).** With 3,800 steps instead of 1,500, both models improve a lot, but the gap stays the same:
+
+| Run | MHA | MQA | MQA − MHA |
+|---|---|---|---|
+| 1,500 steps (~0.8 epoch), seed 1337 | 4.437 | 4.498 | 0.060 |
+| 3,800 steps (~2 epochs), seed 1337 | **3.742** | 3.804 | **0.062** |
+
+Perplexity after 2 epochs: 42.2 (MHA) vs 44.9 (MQA). The training-loss gap over the last 50 steps is also 0.061, so even with repeated data the gap is lost capacity, not overfitting. Validation loss was still falling at the end for both models. Logs: `results/mha_long_log.csv`, `results/mqa_long_log.csv`.
+
+### 2. Mechanism checks (`inspect_mqa.py`, `benchmark.py`)
 
 These verify that the implementation does what MQA should do.
 
 - K/V shapes are (B, 8, T, 32) for MHA and (B, 1, T, 32) for MQA.
-- All 8 MQA query heads read K/V head 0. Their queries are 8 different tensors.
+- All 8 MQA query heads read K/V head 0; each MHA query head reads its own K/V head.
 - The model's attention matches a manual attention computation (max difference ~6e-8).
-- Generation with the KV cache matches a full forward pass (max logit difference ~1e-5).
+- Generation with the KV cache matches a full forward pass (max logit difference ~1e-5, `benchmark.py`).
 - KV cache per token: 6 layers × 2 (K, V) × heads × 32 × 4 bytes = 12,288 bytes for MHA and 1,536 bytes for MQA. The measured cache tensors equal this formula in every test.
 
 The 8× memory reduction is true by construction (8 query heads / 1 K/V head). The measurement confirms the implementation; it is not a separate finding.
 
 ### 3. Do MQA heads still attend differently?
 
-For each layer, we compared the attention maps of every pair of heads on 2,048 validation tokens, with two measures: mean cosine similarity (1 = identical heads) and mean Jensen-Shannon divergence (0 = identical heads). All 9 checkpoints and two untrained models were measured.
+For each layer, we compared the attention maps of every pair of heads on 2,048 validation tokens, using mean cosine similarity (1 = identical heads). All 9 checkpoints and two untrained models were measured.
 
-| Model | Avg cosine similarity (mean ± std, 3 seeds) | Avg JS divergence |
-|---|---|---|
-| Random init | 0.994 | 0.002 |
-| MHA | 0.591 ± 0.011 | 0.199 ± 0.010 |
-| MQA | 0.656 ± 0.022 | 0.164 ± 0.014 |
-| MQA param-matched | 0.662 ± 0.019 | 0.160 ± 0.011 |
+| Model | Avg cosine similarity (mean ± std, 3 seeds) |
+|---|---|
+| Random init | 0.994 |
+| MHA | 0.591 ± 0.011 |
+| MQA | 0.656 ± 0.022 |
+| MQA param-matched | 0.662 ± 0.019 |
 
-![Head similarity](results/plots/g_head_similarity.png)
-
-- **MQA heads are more alike on average.** Every MQA seed has higher similarity and lower divergence than every MHA seed, on both measures.
+- **MQA heads are more alike on average.** Every MQA seed has higher similarity than every MHA seed (lowest MQA 0.643, highest MHA 0.601).
 - **They are still far from identical.** Training makes heads diverge strongly from the random start (0.99) in both models. Each MQA head has its own query, so it can still look at different tokens.
 - **Per layer, only the direction is consistent.** In layer 0, MQA heads are slightly *less* alike than MHA heads in every seed; in layers 1–5 they are more alike in every seed. How large the difference is, and which layer has the largest difference, varies a lot between seeds. We make no claim about specific layers.
 - That more similar heads explain part of the quality loss is a plausible hypothesis, but we did not test it.
@@ -162,9 +178,9 @@ Generation has two phases. **Prefill** processes the prompt in one pass. **Decod
 
 **Method** (`benchmark.py`):
 
-- Both models use the **same decode code** (grouped-query attention without copying K/V, see Implementation notes), so the comparison is fair.
+- Both models use the **same decode code** (`decode_attention` in [model.py](model.py), see Implementation notes), so the comparison is fair.
 - Contexts 64–256 use the trained models. Contexts 512–2048 use random-weight models with the same architecture, because the trained models only support 256 positions. Speed does not depend on the weights.
-- Each setting: 3 warm-up runs, then 10 timed runs of 64 decode steps, in each of two passes with the model order reversed. We report the median ms per decode step.
+- Each setting: 3 warm-up runs, then 10 timed runs of 64 decode steps. We report the median ms per decode step.
 - Nothing else ran on the machine. A second full run, made while a background process was active, showed the same pattern (see Limitations).
 
 **MQA decode speed-up over MHA, Apple M4 GPU (MPS):**
@@ -182,8 +198,6 @@ Generation has two phases. **Prefill** processes the prompt in one pass. **Decod
 
 **Why the speed-up only appears for large caches.** We fitted *time per step = a + b × cache length* for each model. The intercept *a* is the fixed cost per step (launching GPU kernels, the weight matrices, the output layer). The slope *b* is the cost that grows with the cache.
 
-![Decode time vs cache length](results/plots/e_decode_slope.png)
-
 - The fixed cost is about **1.9–2.5 ms per step for both models**. Until the cache is large, this dominates and the two models run equally fast.
 - At batch 32 the cache-dependent cost of MHA is **3.70× higher** than MQA's (second run: 3.74×).
 - This ratio cannot reach 8×. Reading K/V costs 8× less in MQA, but the attention scores (one per head and cached token) cost the same in both models. Counting bytes, the ceiling is **5.7×**.
@@ -197,11 +211,9 @@ Generation has two phases. **Prefill** processes the prompt in one pass. **Decod
 | 1024 | 1.30× | 1.86× | 2.89× |
 | 2048 | 1.32× | 2.39× | **3.55×** |
 
-Against MHA's fastest CPU implementation (PyTorch SDPA), MQA's best is 2.80× faster at batch 32, context 2048.
-
 ### 6. Implementation notes
 
-For small caches, PyTorch's fused attention kernel (SDPA) makes MHA faster than our custom implementation of either model; MQA's speed advantage appears only when the KV cache is large. On Apple MPS, SDPA with `enable_gqa=True` copies the shared K/V head to every query head at each decode step (seen in the profiler as `repeat_interleave` + `clone` of shape [B,1,8,T,32]), which removes MQA's benefit; our custom decode attention groups the query heads per K/V head and never copies the cache. An earlier `torch.cat`-based cache gave a misleading 1.3× speed-up because it copied the whole cache every step, which costs 8× more for MHA.
+Decode attention groups the 8 query heads per K/V head, so MQA reads its single cached K/V head once instead of copying it to all 8 heads. (On Apple MPS, PyTorch SDPA with `enable_gqa=True` makes that copy at every decode step, which removes MQA's speed benefit.)
 
 ### 7. Sample generations
 
@@ -219,18 +231,18 @@ Quality differences between MHA and MQA are hard to see in individual samples; v
 
 ## Conclusion
 
-MQA reduces the KV cache by exactly 8× (8 query heads / 1 K/V head), so 8× more sequences fit in the same memory. Its quality cost is small but consistent: 0.05–0.06 validation loss (~6% perplexity) in every seed. Giving the removed parameters back to the feed-forward layer does not reliably close this gap. MQA heads become more similar to each other, but remain clearly different. MQA's decode speed benefit depends on the implementation and on the cache size. It only appears when the shared K/V head is read without copying, and in this small model it reaches 2.4× on the Apple GPU and 3.6× on the CPU, only at long contexts and large batches. For small caches, fixed per-step overhead dominates and MQA is no faster.
+MQA reduces the KV cache by exactly 8× (8 query heads / 1 K/V head), so 8× more sequences fit in the same memory. Its quality cost is small but consistent: 0.05–0.06 validation loss (~6% perplexity) in every seed, and the gap does not shrink with 2.5× more training. Giving the removed parameters back to the feed-forward layer does not reliably close this gap. MQA heads become more similar to each other, but remain clearly different. MQA's decode speed benefit depends on the implementation and on the cache size. It only appears when the shared K/V head is read without copying, and in this small model it reaches 2.4× on the Apple GPU and 3.6× on the CPU, only at long contexts and large batches. For small caches, fixed per-step overhead dominates and MQA is no faster.
 
 ---
 
 ## Limitations
 
-- **Small scale.** ~9M parameters, 6 layers, fp32, one laptop, less than one epoch. The size of the quality gap and the speed numbers will differ for larger models, half precision and production inference hardware.
+- **Small scale.** ~9M parameters, 6 layers, fp32, one laptop, at most ~2 epochs (the 2-epoch comparison uses one seed only). The size of the quality gap and the speed numbers will differ for larger models, half precision and production inference hardware.
 - **Seeds change only the initialization.** There is no dropout and the data order is fixed, so the reported std is initialization variance only and underestimates the full run-to-run variance.
 - **One learning rate.** All models used the same hyperparameters; MQA's higher gradient norm suggests its best learning rate might differ.
 - **Validation subset.** Every evaluation uses the same first 20 batches of the validation split (81,920 of 259,063 tokens, about a third).
 - **Perplexity is not comparable** to published WikiText-103 numbers, which are word-level. Ours use a 16k BPE tokenizer.
-- **Speed measurements.** Long contexts (512–2048) use random-weight models. The second MPS run had a background process (sanity check 26% slower than the first run); at batch 8 and 32 its speed-ups agree with the first run within about 5% at context 2048, but they differ by up to 13% at context 1024 (batch 32: 1.86× vs 2.14×) and more at batch 1, where the speed-ups are small anyway.
+- **Speed measurements.** Long contexts (512–2048) use random-weight models. The second MPS run had a background process (about 26% slower than the first run); at batch 8 and 32 its speed-ups agree with the first run within about 5% at context 2048, but they differ by up to 13% at context 1024 (batch 32: 1.86× vs 2.14×) and more at batch 1, where the speed-ups are small anyway.
 - **Only MHA and MQA.** Intermediate sharing (grouped-query attention with 2 or 4 K/V heads) and converting a trained MHA model to MQA ("uptraining", Ainslie et al., 2023) were out of scope.
 
 ---
@@ -259,6 +271,7 @@ python train.py --name mha                                   # MHA
 python train.py --name mqa --n_kv_head 1                     # MQA
 python train.py --name mqa_pm --n_kv_head 1 --ffn_dim 1248   # parameter-matched MQA
 python train.py --name mha_s42 --seed 42                     # other seeds: _s42, _s7
+python train.py --name mha_long --max_steps 3800             # ~2 epochs (same for mqa_long with --n_kv_head 1)
 ```
 
 Resume an interrupted run with `--resume`. On a Mac, prefix commands with `caffeinate -i` to stop the machine from sleeping.
@@ -266,7 +279,6 @@ Resume an interrupted run with `--resume`. On a Mac, prefix commands with `caffe
 ### 4. Evaluate and inspect
 
 ```bash
-python eval_ckpt.py           # validation loss of every checkpoint, mean ± std per model
 python inspect_mqa.py         # shapes, K/V sharing, cache size, head similarity
 python generate.py --temperature 0.8 --top_k 50
 ```
@@ -274,10 +286,9 @@ python generate.py --temperature 0.8 --top_k 50
 ### 5. Benchmark (close other programs first, keep the laptop plugged in)
 
 ```bash
-python benchmark.py --tag run1                  # Apple GPU sweep: correctness, prefill, decode, slope fit
+python benchmark.py --tag run1                  # Apple GPU: correctness, KV-cache size, decode speed, slope fit
 python benchmark.py --device cpu --tag run1     # same sweep on the CPU
 python benchmark.py --headroom                  # largest batch at context 2048
-python benchmark.py --profile                   # operations of one decode step per implementation
 ```
 
 ### 6. Plots
@@ -296,11 +307,10 @@ MQA-GPT/
 ├── train_tokenizer.py   # 16k BPE tokenizer, text -> token files (.bin)
 ├── model.py             # GPT with MHA/MQA (n_kv_head), preallocated KV cache, decode attention
 ├── train.py             # training loop with validation, checkpoints, CSV logs
-├── eval_ckpt.py         # validation loss of saved checkpoints
 ├── inspect_mqa.py       # mechanism checks and head similarity
 ├── generate.py          # interactive generation, MHA vs MQA side by side
-├── benchmark.py         # memory, prefill/decode speed, headroom, profiler
-├── plots.py             # figures for this README
+├── benchmark.py         # correctness, KV-cache memory, decode speed, headroom
+├── plots.py             # the 3 README figures: quality, memory, speed
 ├── data/                # tokenizer.json (text and token files are not in the repo)
 ├── checkpoints/         # trained models (not in the repo)
 └── results/             # training logs, benchmark CSVs, head similarity, plots/
