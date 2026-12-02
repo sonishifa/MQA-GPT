@@ -1,17 +1,3 @@
-"""
-model.py - A small GPT that can use Multi-Head Attention (MHA) or Multi-Query Attention (MQA).
-
-Based on Andrej Karpathy's build-nanogpt (GPT-2 architecture), with two additions:
-
-  1. `n_kv_head` chooses the attention type
-        n_kv_head = n_head (8) -> MHA: every query head has its own key/value head
-        n_kv_head = 1          -> MQA: all query heads share ONE key/value head
-
-  2. A preallocated KV cache for fast text generation
-
-Shape names used in the comments:
-  B = batch size, T = sequence length, C = n_embd (256), hd = head_dim (32)
-"""
 from dataclasses import dataclass
 
 import torch
@@ -21,23 +7,13 @@ from torch.nn import functional as F
 
 @dataclass
 class GPTConfig:
-    block_size: int = 256     # maximum context length
-    vocab_size: int = 16000   # size of our BPE tokenizer
-    n_layer: int = 6
-    n_head: int = 8           # number of query heads
-    n_kv_head: int = 8        # number of key/value heads: 8 = MHA, 1 = MQA
-    n_embd: int = 256         # model width (d_model)
-    ffn_dim: int = 1024       # hidden size of the feed-forward layer
-
-
-# Ways to compute attention for ONE new token (used by benchmark.py to compare them).
-# Training and generate.py always use the default, "custom".
-#   custom        group query heads per K/V head, no copy of the shared K/V   (default)
-#   custom_contig same as custom, but makes the cached K/V contiguous first
-#   sdpa          PyTorch scaled_dot_product_attention
-#                 (MHA: plain; MQA: with enable_gqa=True, the "v2" benchmark path)
-#   repeat_sdpa   copy the shared K/V head to every query head, then plain SDPA
-DECODE_IMPLS = ("custom", "custom_contig", "sdpa", "repeat_sdpa")
+    block_size: int = 256     # ek baar mein max 256 tokens
+    vocab_size: int = 16000   # tokenizer ke 16k tokens
+    n_layer: int = 6          # 6 Transformer layers
+    n_head: int = 8           # 8 query heads
+    n_kv_head: int = 8        # 8 = MHA, 1 = MQA
+    n_embd: int = 256         # har token ka vector 256 numbers ka
+    ffn_dim: int = 1024       # MLP ki hidden size
 
 
 def kv_cache_bytes_per_token(config, bytes_per_value=4):
@@ -71,15 +47,16 @@ class KVCache:
 
     def append(self, k, v):
         """Write the new keys/values and return everything stored so far."""
-        end = self.length + k.size(2)
+        end = self.length + k.size(2) #Naye tokens cache mein kahan tak jaayenge.
         assert end <= self.k.size(2), "KV cache is full"
-        self.k[:, :, self.length:end] = k
+        self.k[:, :, self.length:end] = k # Naye K aur V ko cache ke khaali slots mein likho
         self.v[:, :, self.length:end] = v
         self.length = end
-        return self.k[:, :, :end], self.v[:, :, :end]
+        return self.k[:, :, :end], self.v[:, :, :end] #Ab tak ke saare tokens (purane + naye) 
+                                                      #ka K aur V wapas do, kyunki attention ko poori history chahiye
 
     def nbytes(self):
-        """Allocated memory of this cache (keys + values), in bytes."""
+        """Allocated memory of this cache (keys + values), in bytes. 2 (K, V) x numbers x 4 bytes"""
         return 2 * self.k.numel() * self.k.element_size()
 
 
@@ -105,7 +82,6 @@ class CausalSelfAttention(nn.Module):
         self.kv_proj = nn.Linear(config.n_embd, 2 * self.n_kv_head * self.head_dim)
         self.c_proj = nn.Linear(config.n_embd, config.n_embd)
         self.c_proj.NANOGPT_SCALE_INIT = 1
-        self.decode_impl = "custom"          # see DECODE_IMPLS; only used when generating
 
     def project_qkv(self, x):
         """Return q: (B, n_head, T, hd) and k, v: (B, n_kv_head, T, hd)."""
@@ -146,22 +122,9 @@ class CausalSelfAttention(nn.Module):
             MQA: q (B, 8, 1, hd) -> (B, 1, 8, hd): all 8 queries read the single K/V head
             MHA: q (B, 8, 1, hd) -> (B, 8, 1, hd): every query reads its own K/V head
         So each K/V head is read from memory once, and MQA reads 8x less data than MHA.
-
-        self.decode_impl selects another implementation (for benchmarking only).
         """
         B = q.size(0)
         group = self.n_head // self.n_kv_head
-
-        if self.decode_impl == "sdpa":
-            return F.scaled_dot_product_attention(q, k, v, enable_gqa=(group > 1))
-        if self.decode_impl == "repeat_sdpa":
-            if group > 1:                                   # makes real copies of K/V
-                k = k.repeat_interleave(group, dim=1)
-                v = v.repeat_interleave(group, dim=1)
-            return F.scaled_dot_product_attention(q, k, v)
-        if self.decode_impl == "custom_contig":
-            k, v = k.contiguous(), v.contiguous()
-
         q = q.reshape(B, self.n_kv_head, group, self.head_dim)
         scores = (q @ k.transpose(-2, -1)) * self.head_dim ** -0.5   # (B, n_kv_head, group, L)
         y = scores.softmax(dim=-1) @ v                                # (B, n_kv_head, group, hd)
@@ -232,14 +195,8 @@ class GPT(nn.Module):
         logits = self.lm_head(self.transformer.ln_f(x))
         loss = None
         if targets is not None:
-            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1)) # agla token kitna sahi predict hua
         return logits, loss
-
-    def set_decode_impl(self, impl):
-        """Choose how decode attention is computed in every layer (see DECODE_IMPLS)."""
-        assert impl in DECODE_IMPLS, f"unknown decode implementation: {impl}"
-        for block in self.transformer.h:
-            block.attn.decode_impl = impl
 
     def new_cache(self, batch, max_len=None):
         """Create an empty KV cache: one KVCache per layer."""
@@ -264,3 +221,11 @@ class GPT(nn.Module):
         for block, cache in zip(self.transformer.h, caches):
             x = block(x, cache)
         return self.lm_head(self.transformer.ln_f(x[:, -1:, :]))
+
+
+def load_checkpoint(name, device="cpu"):
+    """Load a trained model from checkpoints/<name>.pt (written by train.py), ready for inference."""
+    ckpt = torch.load(f"checkpoints/{name}.pt", map_location="cpu")
+    model = GPT(GPTConfig(**ckpt["config"]))
+    model.load_state_dict(ckpt["model"])
+    return model.to(device).eval()

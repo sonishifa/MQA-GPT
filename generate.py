@@ -1,19 +1,9 @@
-"""
-generate.py - Complete a prompt with the trained MHA and MQA models, side by side.
-
-Uses the KV cache: the prompt is processed once (prefill), then each new token
-only processes one position (decode).
-
-    python generate.py                                   # sampling (temperature 0.8, top-k 50)
-    python generate.py --temperature 0                   # greedy: always the most likely token
-    python generate.py --models mha,mqa,mqa_pm           # any trained checkpoints
-"""
 import argparse
 
 import torch
 from torch.nn import functional as F
 from tokenizers import Tokenizer
-from model import GPT, GPTConfig
+from model import load_checkpoint
 
 p = argparse.ArgumentParser()
 p.add_argument("--models", default="mha,mqa")            # checkpoint names, comma separated
@@ -26,13 +16,6 @@ args = p.parse_args()
 device = "mps" if torch.backends.mps.is_available() else "cpu"
 tok = Tokenizer.from_file("data/tokenizer.json")
 EOT = tok.token_to_id("<|endoftext|>")
-
-
-def load(name):
-    ckpt = torch.load(f"checkpoints/{name}.pt", map_location="cpu")
-    model = GPT(GPTConfig(**ckpt["config"]))
-    model.load_state_dict(ckpt["model"])
-    return model.to(device).eval()
 
 
 def pick_next(logits, generator):
@@ -66,7 +49,7 @@ def generate(model, prompt):
     return tok.decode(out)
 
 
-models = {name.upper(): load(name) for name in args.models.split(",")}
+models = {name.upper(): load_checkpoint(name, device) for name in args.models.split(",")}
 print(f"Loaded {', '.join(models)} on {device}. Type a prompt (empty line or 'quit' to stop).\n")
 
 while True:

@@ -1,19 +1,3 @@
-"""
-train.py - Train the GPT model (MHA or MQA) on WikiText-103.
-
-Based on Karpathy's build-nanogpt training loop: AdamW, warmup + cosine learning
-rate, gradient accumulation and gradient clipping.
-
-Examples
-    python train.py --name mha                          # MHA baseline
-    python train.py --name mqa --n_kv_head 1            # MQA
-    python train.py --name mqa --n_kv_head 1 --resume   # continue an interrupted run
-
-Outputs
-    checkpoints/<name>.pt        model, optimizer, data position and RNG state
-    results/<name>_log.csv       loss, learning rate, gradient norm and speed per step
-    results/<name>_config.json   all settings of the run
-"""
 import os, sys, json, time, math, csv, argparse
 
 import numpy as np
@@ -128,24 +112,11 @@ def evaluate():
 
 
 # ---------------- Checkpoints and resume ----------------
-# Training has no random steps (no dropout, fixed data order); the RNG state is
-# saved anyway so that a resumed run continues exactly like an uninterrupted one.
-def get_rng_state():
-    state = {"torch": torch.get_rng_state()}
-    if device == "mps":
-        state["mps"] = torch.mps.get_rng_state()
-    return state
-
-
-def set_rng_state(state):
-    torch.set_rng_state(state["torch"])
-    if device == "mps" and "mps" in state:
-        torch.mps.set_rng_state(state["mps"])
-
-
+# Training has no random steps (no dropout, fixed data order), so model, optimizer
+# and data position are enough for a resumed run to continue exactly.
 def save_ckpt(step):
     torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
-                "step": step, "train_pos": train_loader.pos, "rng": get_rng_state(),
+                "step": step, "train_pos": train_loader.pos,
                 "config": config.__dict__, "args": vars(args)}, ckpt_path)
 
 
@@ -161,8 +132,6 @@ if args.resume:
     model.load_state_dict(ckpt["model"])
     optimizer.load_state_dict(ckpt["optimizer"])
     train_loader.pos = ckpt["train_pos"]
-    if "rng" in ckpt:
-        set_rng_state(ckpt["rng"])
     start_step = ckpt["step"] + 1
     print(f"Resumed from step {start_step}")
 else:

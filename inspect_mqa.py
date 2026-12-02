@@ -1,24 +1,10 @@
-"""
-inspect_mqa.py - Show, with real tensors, what MQA changes compared with MHA.
-
-  1. Settings and parameter counts
-  2. Shapes of Q, K and V inside one attention layer
-  3. Which key/value head each query head uses (proof that MQA shares one K/V head)
-  4. KV-cache memory per token: formula vs actual cache tensors
-  5. Trained models: do the 8 heads still attend differently when they share K/V?
-
-Parts 1-4 need no training. Part 5 uses all 9 checkpoints (3 models x 3 seeds) and writes
-results/head_similarity.csv (used by plots.py).
-
-    python inspect_mqa.py
-"""
 import os
 import math
 
 import numpy as np
 import torch
 from torch.nn import functional as F
-from model import GPT, GPTConfig, kv_cache_bytes_per_token
+from model import GPT, GPTConfig, kv_cache_bytes_per_token, load_checkpoint
 
 torch.manual_seed(0)
 torch.set_grad_enabled(False)   # inspection only, no training
@@ -84,13 +70,7 @@ for name, m in models.items():
     q, k, v = shapes[name]
     group = attn.n_head // attn.n_kv_head
     kv_index = [h // group for h in range(attn.n_head)]          # K/V head used by query head h
-    keys_per_head = [k[:, i] for i in kv_index]
-    distinct_k = len({j for j in range(attn.n_head)
-                      if not any(torch.equal(keys_per_head[j], keys_per_head[i]) for i in range(j))})
-    distinct_q = len({j for j in range(attn.n_head)
-                      if not any(torch.equal(q[:, j], q[:, i]) for i in range(j))})
     print(f"{name}: query heads 0-7 use K/V heads {kv_index}")
-    print(f"     different queries: {distinct_q} of 8 | different keys: {distinct_k} of 8")
 
     # Check that PyTorch's attention (used in model.py) equals a manual computation
     # in which the shared K/V head is repeated for every query head.
@@ -152,30 +132,11 @@ def head_similarity(att):
     return sim[~torch.eye(H, dtype=torch.bool)].mean().item()
 
 
-def head_divergence(att):
-    """Average Jensen-Shannon divergence (in nats, max ln 2 = 0.69) between the attention
-    distributions of every pair of heads, per query position. 0 = identical heads."""
-    H = att.size(1)
-    p = att.transpose(0, 1).reshape(H, -1, att.size(-1)).clamp_min(1e-12)   # (H, rows, T)
-    total, pairs = 0.0, 0
-    for i in range(H):
-        for j in range(i + 1, H):
-            m = 0.5 * (p[i] + p[j])
-            kl_i = (p[i] * (p[i].log() - m.log())).sum(-1)
-            kl_j = (p[j] * (p[j].log() - m.log())).sum(-1)
-            total += (0.5 * kl_i + 0.5 * kl_j).mean().item()
-            pairs += 1
-    return total / pairs
-
-
 def load_model(name):
     if name.startswith("init"):                     # untrained model: the starting point
         torch.manual_seed(1337)
         return GPT(GPTConfig(n_kv_head=8 if name == "init_mha" else 1)).eval()
-    ckpt = torch.load(f"checkpoints/{name}.pt", map_location="cpu")
-    model = GPT(GPTConfig(**ckpt["config"]))
-    model.load_state_dict(ckpt["model"])
-    return model.eval()
+    return load_checkpoint(name)
 
 
 GROUPS = {"MHA": ["mha", "mha_s42", "mha_s7"],
@@ -191,53 +152,29 @@ else:
     B, T = 16, 128
     idx = torch.from_numpy(tokens[:B * T].astype(np.int64)).view(B, T)   # 2,048 real validation tokens
 
-    # Per run: cosine similarity and JS divergence for each of the 6 layers
-    sims, divs = {}, {}
+    # Per run: cosine similarity for each of the 6 layers
+    sims = {}
     for runs in GROUPS.values():
         for name in runs:
-            maps = attention_maps(load_model(name), idx)
-            sims[name] = [head_similarity(a) for a in maps]
-            divs[name] = [head_divergence(a) for a in maps]
+            sims[name] = [head_similarity(a) for a in attention_maps(load_model(name), idx)]
 
-    rows = [[n] + [f"{v:.3f}" for v in sims[n]] + [f"{np.mean(sims[n]):.3f}", f"{np.mean(divs[n]):.3f}"]
+    rows = [[n] + [f"{v:.3f}" for v in sims[n]] + [f"{np.mean(sims[n]):.3f}"]
             for runs in GROUPS.values() for n in runs]
-    table(["run"] + [f"L{i}" for i in range(6)] + ["avg sim", "avg JS"], rows)
+    table(["run"] + [f"L{i}" for i in range(6)] + ["avg"], rows)
 
-    print("\nMean +/- std across seeds (sim: higher = heads more alike; JS: higher = heads more different)")
+    print("\nMean +/- std across seeds (higher = heads more alike)")
     rows = []
     for g, runs in GROUPS.items():
         s = [np.mean(sims[n]) for n in runs]
-        d = [np.mean(divs[n]) for n in runs]
-        rows.append([g, len(runs), f"{np.mean(s):.3f} +/- {np.std(s, ddof=1):.3f}",
-                     f"{np.mean(d):.3f} +/- {np.std(d, ddof=1):.3f}"])
-    table(["model", "runs", "avg cosine similarity", "avg JS divergence"], rows)
-
-    # Does every MQA seed have more alike heads than every MHA seed?
-    mha_avg = [np.mean(sims[n]) for n in GROUPS["MHA"]]
-    mqa_avg = [np.mean(sims[n]) for n in GROUPS["MQA"]]
-    mha_js = [np.mean(divs[n]) for n in GROUPS["MHA"]]
-    mqa_js = [np.mean(divs[n]) for n in GROUPS["MQA"]]
-    print(f"\nEvery MQA seed more similar than every MHA seed: {min(mqa_avg) > max(mha_avg)} (cosine), "
-          f"{max(mqa_js) < min(mha_js)} (JS)")
-
-    # Is the per-layer pattern the same in every seed?
-    print("Per layer, is MQA more similar than MHA in all three seed pairs?")
-    consistent = []
-    for layer in range(6):
-        diffs = [sims[q][layer] - sims[h][layer] for q, h in zip(GROUPS["MQA"], GROUPS["MHA"])]
-        same = all(d > 0 for d in diffs) or all(d < 0 for d in diffs)
-        consistent.append(same)
-        print(f"   layer {layer}: MQA - MHA = " + ", ".join(f"{d:+.3f}" for d in diffs)
-              + ("" if same else "   <- sign differs between seeds"))
-    most_alike = {g: [int(np.argmax(sims[n])) for n in GROUPS[g]] for g in ("MHA", "MQA")}
-    print(f"Layer with the most alike heads, per seed: MHA {most_alike['MHA']}, MQA {most_alike['MQA']}")
+        rows.append([g, len(runs), f"{np.mean(s):.3f} +/- {np.std(s, ddof=1):.3f}"])
+    table(["model", "runs", "avg cosine similarity"], rows)
 
     with open("results/head_similarity.csv", "w") as f:
-        f.write("group,run,layer,cosine_similarity,js_divergence\n")
+        f.write("group,run,layer,cosine_similarity\n")
         for g, runs in GROUPS.items():
             for n in runs:
                 for layer in range(6):
-                    f.write(f"{g},{n},{layer},{sims[n][layer]:.4f},{divs[n][layer]:.4f}\n")
+                    f.write(f"{g},{n},{layer},{sims[n][layer]:.4f}\n")
     print("\nSaved: results/head_similarity.csv")
     print("Even with one shared K/V head, MQA heads can attend differently because each"
           "\nhead has its own query. Higher similarity means the heads have become more alike.")

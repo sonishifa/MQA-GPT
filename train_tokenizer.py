@@ -1,9 +1,3 @@
-"""
-train_tokenizer.py - Train a 16k byte-level BPE tokenizer and convert the text to token ids.
-
-    data/tokenizer.json            the tokenizer
-    data/train.bin, data/val.bin   token ids as uint16 (16k vocabulary fits in 16 bits)
-"""
 import numpy as np
 from tokenizers import Tokenizer, models, trainers, pre_tokenizers, decoders
 

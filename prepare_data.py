@@ -1,8 +1,3 @@
-"""
-prepare_data.py - Download WikiText-103 (raw) and save clean train/validation text.
-
-    data/train.txt, data/val.txt   one line per paragraph, <|endoftext|> between articles
-"""
 import os
 import re
 
